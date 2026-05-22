@@ -6,6 +6,7 @@ import { scheduleStaleMarkingRecovery } from './app/modules/answer/marking.servi
 import { scheduleStaleFigureRecovery } from './app/modules/paper/figure-stale-recovery';
 import fastifyEnv from '@fastify/env';
 import { logger, resolveDefaultLogLevel } from './app/utils/logger';
+import { isDevLikeEnvironment, prettyJsonStringify } from './app/utils/json';
 import { shutdownPostHog } from './app/utils/posthog-server';
 
 /** Bind broadly in deploy targets; Node does not set NODE_ENV — Railway may not either. */
@@ -38,9 +39,22 @@ const options = {
 
 // Instantiate Fastify with some config
 const server = Fastify({
-	logger: {
-		level: resolveDefaultLogLevel()
-	}
+	logger: isDevLikeEnvironment()
+		? {
+				level: resolveDefaultLogLevel(),
+				stream: {
+					write(msg: string) {
+						try {
+							process.stdout.write(`${prettyJsonStringify(JSON.parse(msg))}\n`);
+						} catch {
+							process.stdout.write(msg);
+						}
+					}
+				}
+			}
+		: {
+				level: resolveDefaultLogLevel()
+			}
 });
 
 server.register(fastifyEnv, options);
