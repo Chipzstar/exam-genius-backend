@@ -1,3 +1,5 @@
+import { prettyJsonStringify } from '../utils/json';
+
 /**
  * Version string attached to telemetry (`logAiStructured`) for every raster attempt on a figure block.
  */
@@ -17,7 +19,7 @@ export function truncateFigureElementsJson(
 	const entries = Object.entries(elements);
 	for (let keep = entries.length; keep >= 0; keep--) {
 		const working = Object.fromEntries(entries.slice(0, keep));
-		const json = JSON.stringify(working, null, 2);
+		const json = prettyJsonStringify(working);
 		if (json.length <= maxChars) {
 			return { json, truncated: keep < entries.length };
 		}

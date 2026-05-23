@@ -174,8 +174,17 @@ async function processOneFigure(job: QueuedFigureWork): Promise<void> {
 	}
 }
 
-/** Scan all questions on a paper for `figure` blocks with `status: 'pending'` and build stable work queue (+ subject label). */
-async function collectPendingWorks(paperId: string): Promise<QueuedFigureWork[]> {
+/** Optional scope: regenerate only one figure block instead of every pending block on the paper. */
+export type FigureGenerationScope = {
+	questionId: string;
+	blockIndex: number;
+};
+
+/** Scan questions on a paper for `figure` blocks with `status: 'pending'` and build stable work queue (+ subject label). */
+async function collectPendingWorks(
+	paperId: string,
+	scope?: FigureGenerationScope
+): Promise<QueuedFigureWork[]> {
 	const paper = await prisma.paper.findUnique({
 		where: { paper_id: paperId },
 		include: {
@@ -189,9 +198,11 @@ async function collectPendingWorks(paperId: string): Promise<QueuedFigureWork[]>
 
 	const out: QueuedFigureWork[] = [];
 	for (const q of paper.questions) {
+		if (scope && q.question_id !== scope.questionId) continue;
 		const body = readBody(q.question_id, q.body);
 		if (!body) continue;
 		for (let i = 0; i < body.length; i++) {
+			if (scope && i !== scope.blockIndex) continue;
 			const b = body[i];
 			if (isFigureSlice(b) && b.status === 'pending') {
 				out.push({
@@ -249,10 +260,11 @@ function mapSubjectReadable(subject: Subject): string {
 }
 
 /**
- * Entry point: enqueue after paper persist or via HTTP fan-out — processes **all** pending figure blocks on a paper
+ * Entry point: enqueue after paper persist or via HTTP fan-out — processes pending figure blocks on a paper
  * **sequentially** (one blocking chain per invocation to limit load spikes).
+ * When `scope` is set, only that question/block pair is considered.
  */
-export async function runFigureGeneration(paperId: string): Promise<void> {
+export async function runFigureGeneration(paperId: string, scope?: FigureGenerationScope): Promise<void> {
 	const paperMeta = await prisma.paper.findUnique({
 		where: { paper_id: paperId },
 		select: { user_id: true }
@@ -265,12 +277,12 @@ export async function runFigureGeneration(paperId: string): Promise<void> {
 		logger.debug('[figures] generation_disabled', { paper_id: paperId });
 		return;
 	}
-	const pending = await collectPendingWorks(paperId);
+	const pending = await collectPendingWorks(paperId, scope);
 	if (!pending.length) {
-		logger.debug('[figures] no_pending_blocks', { paper_id: paperId });
+		logger.debug('[figures] no_pending_blocks', { paper_id: paperId, scope: scope ?? null });
 		return;
 	}
-	logger.debug('[figures] runner_start', { paper_id: paperId, slots: pending.length });
+	logger.debug('[figures] runner_start', { paper_id: paperId, slots: pending.length, scope: scope ?? null });
 	try {
 		for (const job of pending) await processOneFigure(job);
 	} catch (e) {

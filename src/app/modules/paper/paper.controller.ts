@@ -451,14 +451,26 @@ export async function generateMarkSchemeHttp(req: FastifyRequest, reply: Fastify
 
 type GenerateFiguresBody = {
 	paper_id: string;
+	question_id?: string;
+	block_index?: number;
 };
 
 /** HTTP 202 fan-out: rerun `runFigureGeneration` for dashboards / ops when async worker never scheduled. */
 export async function generateFiguresHttp(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-	const { paper_id } = req.body as GenerateFiguresBody;
+	const body = req.body as GenerateFiguresBody;
+	const { paper_id, question_id, block_index } = body;
 	if (!paper_id) {
 		return reply.code(400).send({ error: 'paper_id required' });
 	}
+	const hasQuestionId = question_id != null && question_id !== '';
+	const hasBlockIndex = block_index != null;
+	if (hasQuestionId !== hasBlockIndex) {
+		return reply.code(400).send({ error: 'question_id and block_index must be provided together' });
+	}
+	if (hasBlockIndex && block_index < 0) {
+		return reply.code(400).send({ error: 'block_index must be non-negative' });
+	}
+	logger.debug('[paper.figures_http] accepted', { paper_id, question_id, block_index });
 	const paperRow = await prisma.paper.findUnique({
 		where: { paper_id },
 		select: { user_id: true }
@@ -469,9 +481,11 @@ export async function generateFiguresHttp(req: FastifyRequest, reply: FastifyRep
 	if (!(await isFigureGenerationEnabledForUser(paperRow.user_id))) {
 		return reply.code(409).send({ error: 'Figure generation disabled' });
 	}
-	logger.debug('[paper.figures_http] accepted', { paper_id });
-	void runFigureGeneration(paper_id).catch(err =>
-		logger.error('[paper.figures_http] async_error', { paper_id, error: String(err) })
+	const scope =
+		hasQuestionId && hasBlockIndex ? { questionId: question_id, blockIndex: block_index } : undefined;
+	logger.info('[paper.figures_http] accepted', { paper_id, scope: scope ?? null });
+	void runFigureGeneration(paper_id, scope).catch(err =>
+		logger.error('[paper.figures_http] async_error', { paper_id, scope: scope ?? null, error: String(err) })
 	);
 	return reply.code(202).send({ ok: true });
 }
